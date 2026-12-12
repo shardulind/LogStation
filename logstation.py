@@ -21,6 +21,7 @@ APP_NAME = "LogStation"
 MAX_BODY_SIZE = 1024 * 1024
 TAIL_LINES = 300
 MAX_TAIL_LINES = 10000
+MAX_TAIL_BYTES = 2 * 1024 * 1024
 sources = {}
 sources_lock = threading.RLock()
 
@@ -342,14 +343,18 @@ def list_files(source):
 
 
 def read_local_tail(path, tail_lines=TAIL_LINES):
+    return read_local_tail_info(path, tail_lines)["logs"]
+
+
+def read_local_tail_info(path, tail_lines=TAIL_LINES):
     with open(path, "rb") as log_file:
         log_file.seek(0, os.SEEK_END)
         position = log_file.tell()
         chunks = []
         newlines = 0
         bytes_read = 0
-        while position > 0 and newlines <= tail_lines and bytes_read < 2 * 1024 * 1024:
-            size = min(8192, position)
+        while position > 0 and newlines <= tail_lines and bytes_read < MAX_TAIL_BYTES:
+            size = min(8192, position, MAX_TAIL_BYTES - bytes_read)
             position -= size
             log_file.seek(position)
             chunk = log_file.read(size)
@@ -357,7 +362,17 @@ def read_local_tail(path, tail_lines=TAIL_LINES):
             newlines += chunk.count(b"\n")
             bytes_read += size
         text = b"".join(reversed(chunks)).decode("utf-8", "replace")
-        return "\n".join(text.splitlines()[-tail_lines:])
+        lines = text.splitlines()
+        truncated = False
+        if position > 0 and len(lines) <= tail_lines:
+            # The oldest fragment matters only when it is in the requested tail.
+            # At an exact line boundary the first returned line is complete.
+            log_file.seek(position - 1)
+            previous = log_file.read(1)
+            boundary = previous == b"\n" or (previous == b"\r" and not text.startswith("\n"))
+            truncated = len(lines) < tail_lines or not boundary
+        tail = lines[-tail_lines:]
+        return {"logs": "\n".join(tail), "truncated": truncated, "lines_returned": len(tail)}
 
 
 def parse_tail_lines(query):
@@ -372,13 +387,21 @@ def parse_tail_lines(query):
 
 
 def get_logs(source, item_id, tail_lines=TAIL_LINES):
+    return get_log_response(source, item_id, tail_lines)["logs"]
+
+
+def get_log_response(source, item_id, tail_lines=TAIL_LINES):
     if source["type"] == "local":
         if item_id not in source["paths"]:
             raise ServiceError("Unknown log file for this source.")
         try:
-            return read_local_tail(item_id, tail_lines)
+            return read_local_tail_info(item_id, tail_lines)
         except OSError as exc:
             raise ServiceError(f"Cannot read {item_id}: {exc}", 400, "file_error") from exc
+    return {"logs": _get_remote_logs(source, item_id, tail_lines)}
+
+
+def _get_remote_logs(source, item_id, tail_lines):
     if source["type"] == "ssh":
         if item_id not in source["paths"]:
             raise ServiceError("Unknown log file for this source.")
@@ -521,9 +544,7 @@ class Handler(BaseHTTPRequestHandler):
                     source = self._source(unquote(parts[2]))
                     query = parse_qs(parsed.query)
                     item_id = query.get("file", [""])[0]
-                    self._send_json({
-                        "logs": get_logs(source, item_id, parse_tail_lines(parsed.query))
-                    })
+                    self._send_json(get_log_response(source, item_id, parse_tail_lines(parsed.query)))
                 else:
                     raise ServiceError("Endpoint not found.", 404)
             else:

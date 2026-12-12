@@ -92,6 +92,8 @@ LogStation is a compact, browser-based log viewer that combines local file tails
 
 When it starts, LogStation serves a responsive web dashboard from a local Python HTTP server. Each source is displayed as a tile, while selecting a source reveals its available log streams. The viewer requests the latest lines from the server and refreshes them automatically, making it useful for checking application behavior, deployment output, and infrastructure logs in one place.
 
+Local file tails show at most the last 2 MiB. The viewer displays **TRUNCATED** when this cuts into a requested line or leaves out requested lines. The local logs response includes `truncated` and `lines_returned` alongside `logs`. A partial first line counts as one returned line.
+
 The default tail size is **300 lines**, refreshing every **2.5 seconds**. Tail size can be changed from **1 to 10,000 lines** and is saved in the browser. Output is horizontally scrollable by default, with optional line wrapping.
 
 ### Kubernetes
