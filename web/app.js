@@ -546,7 +546,9 @@ async function refreshLogs() {
     const data = await api(url);
     latestLogs = data.logs;
     renderLogs(latestLogs);
-    $("#log-status").textContent = "CONNECTED";
+    $("#log-status").textContent = data.truncated
+      ? "TRUNCATED · Showing the last 2 MiB"
+      : "CONNECTED";
   } catch (error) {
     $("#log-status").textContent = "CONNECTION ERROR";
     if (error.code === "password_required" && $("#password-backdrop").classList.contains("hidden")) {

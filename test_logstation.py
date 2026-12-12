@@ -71,6 +71,40 @@ class LogStationTests(unittest.TestCase):
             lines = logstation.read_local_tail(file.name, 2).splitlines()
         self.assertEqual(lines, ["line 3", "line 4"])
 
+    def test_local_tail_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "app.log"
+            source = {"type": "local", "paths": [str(path)]}
+            with patch.object(logstation, "MAX_TAIL_BYTES", 8):
+                for content, requested, logs, count, truncated in (
+                    (b"", 2, "", 0, False),
+                    (b"one\ntwo", 2, "one\ntwo", 2, False),
+                    (b"12345678", 1, "12345678", 1, False),
+                    (b"old\r\n1234567", 2, "\n1234567", 2, True),
+                    (b"012345678", 1, "12345678", 1, True),
+                    (b"old\n12345678", 1, "12345678", 1, False),
+                    (b"old\n12345678", 2, "12345678", 1, True),
+                    (b"012345678\nend\n", 1, "end", 1, False),
+                    (b"012345678\nend\n", 2, "678\nend", 2, True),
+                ):
+                    with self.subTest(content=content, requested=requested):
+                        path.write_bytes(content)
+                        result = logstation.get_log_response(source, str(path), requested)
+                        self.assertEqual(result, {
+                            "logs": logs, "lines_returned": count, "truncated": truncated,
+                        })
+
+    def test_rotation_clears_truncation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "app.log"
+            source = {"type": "local", "paths": [str(path)]}
+            path.write_bytes(b"x" * (2 * 1024 * 1024 + 1))
+            self.assertTrue(logstation.get_log_response(source, str(path))["truncated"])
+            path.rename(path.with_suffix(".old"))
+            path.write_bytes(b"fresh\n")
+            result = logstation.get_log_response(source, str(path))
+            self.assertEqual(result, {"logs": "fresh", "lines_returned": 1, "truncated": False})
+
     def test_tail_line_count_validation(self):
         self.assertEqual(logstation.parse_tail_lines("file=log&lines=42"), 42)
         self.assertEqual(logstation.parse_tail_lines("file=log"), logstation.TAIL_LINES)
